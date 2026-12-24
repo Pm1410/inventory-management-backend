@@ -1,656 +1,529 @@
 # Inventory Management Backend
 
-A scalable backend system for managing products, warehouses, inventory levels, storage capacity, and stock transactions across multiple locations.
+A backend system for managing products, warehouses, inventory levels, and stock movements across multiple warehouse locations.
 
-**Technology:** Python · FastAPI · PostgreSQL
-
-**Project status:** Requirements finalised; database design and implementation next.
-
----
+The project is being developed using Python, FastAPI, and PostgreSQL, with an emphasis on database integrity, reliable inventory operations, transaction consistency, and practical backend engineering.
 
 ## 1. Project Overview
 
-The Inventory Management Backend is a B2B inventory management system designed to help businesses maintain accurate records of their products, available stock, warehouse capacity, and inventory movements.
+Businesses that purchase, store, sell, or manufacture physical goods need to maintain accurate inventory records.
 
-Businesses that purchase, manufacture, store, or sell physical goods often need to manage large amounts of inventory information. Maintaining these records manually can be time-consuming, difficult to track, and vulnerable to human errors.
+This system aims to provide a centralised backend through which businesses can:
 
-This project aims to provide a centralised system where authorised employees can manage inventory across multiple warehouses, monitor storage utilisation, track stock changes, and maintain a reliable history of every inventory transaction.
+- Manage products and their details.
+- Manage multiple warehouses.
+- Track product quantities across warehouses.
+- Monitor warehouse storage capacity.
+- Record every stock movement.
+- Track stock conditions, such as saleable, damaged, or expired.
+- Manage employees and their permissions.
+- Maintain an auditable history of inventory operations.
 
-The initial focus is building a reliable backend with well-defined business logic, database integrity, and REST APIs. A frontend application may be developed after the backend reaches a stable stage.
+The backend will expose REST APIs so that frontend applications or other authorised clients can interact with the system.
 
 ## 2. Project Objectives
 
 The primary objectives are:
 
-- Maintain a centralised record of products and their information.
-- Manage multiple warehouses using unique identifiers.
-- Track product quantities separately across different warehouses.
-- Maintain purchase and selling prices for products.
-- Support different product measurement units.
-- Calculate storage requirements for products.
-- Monitor occupied and available warehouse capacity.
-- Record every inventory addition, removal, adjustment, and transfer.
-- Identify the employee responsible for every transaction.
-- Prevent invalid inventory operations, including negative stock.
-- Maintain an accurate and traceable transaction history.
-- Provide APIs through which frontend applications can interact with the backend.
-- Build a foundation that can support future scalability and advanced inventory operations.
+1. Build a practical inventory management backend based on real business requirements.
+2. Maintain accurate inventory balances across multiple warehouses.
+3. Prevent invalid stock operations through application-level validation and database constraints.
+4. Ensure stock-changing operations are atomic and consistent.
+5. Maintain an immutable history of completed inventory transactions.
+6. Implement authentication and role-based access control.
+7. Develop reliable APIs with proper error handling and testing.
+8. Gradually introduce advanced backend engineering concepts, including caching, concurrency control, containerisation, and monitoring.
 
-## 3. Target Users
-
-The system is intended for businesses that manage physical inventory, including:
-
-- Manufacturing businesses.
-- Wholesale and distribution businesses.
-- Retail businesses.
-- Businesses managing raw materials and finished goods.
-- Businesses operating across multiple warehouses.
-
-The primary users will be employees responsible for inventory management, warehouse operations, and stock monitoring.
-
-Different users may eventually have different permissions depending on their responsibilities.
-
-## 4. Technology Stack
-
-### Initial technology choices
+## 3. Technology Stack
 
 | Component | Technology |
 |---|---|
-| Programming language | Python |
+| Programming language | Python 3.12 |
 | Backend framework | FastAPI |
 | Database | PostgreSQL 16 |
-| API architecture | REST |
-| Version control | Git |
-| Repository hosting | GitHub |
-
-### Planned technologies
-
-| Component | Planned technology |
-|---|---|
-| Database interaction | SQLAlchemy |
+| ORM | SQLAlchemy |
 | Database migrations | Alembic |
-| Authentication | To be selected |
-| Caching | Redis |
-| Automated testing | Pytest |
-| Containerisation | Docker |
-| API documentation | FastAPI OpenAPI documentation |
-| Deployment | To be decided |
-| Monitoring and logging | To be decided |
+| API architecture | REST |
+| Authentication | Email/password with token-based authentication |
+| Testing | Pytest |
+| Version control | Git and GitHub |
 
-Technologies will be introduced when they become necessary rather than adding unnecessary complexity at the beginning.
+Planned technologies for later development:
 
----
+- Redis
+- Docker
+- Deployment infrastructure
+- Logging and monitoring tools
 
-# 5. Core System Entities
+## 4. Core Entities
 
-The initial system will be designed around four primary entities.
+The initial system will contain the following core entities:
 
-## 5.1 Product
+1. Product
+2. Warehouse
+3. Inventory
+4. Inventory Transaction
+5. Warehouse Transfer
+6. User
+7. Role and Permission
 
-Represents an individual product managed by the business.
+### 4.1 Product
 
-### Proposed fields
+A product represents an item that a business stores, purchases, sells, or distributes.
+
+Proposed fields:
 
 | Field | Description |
 |---|---|
-| Product ID / SKU | Unique product identifier |
-| Name | Product name |
-| Description | Additional product information |
-| Purchase price | Price at which the business purchases the product |
+| Internal ID | Generated primary key |
+| SKU | Unique business identifier |
+| Name | Product name; duplicate names are allowed |
+| Description | Optional product description |
+| Purchase price | Current purchase price |
 | Selling price | Current selling price |
-| Quantity unit | Unit used to measure product quantity |
-| Storage requirement | Storage positions consumed per product unit |
-| Created at | Product creation timestamp |
-| Updated at | Last modification timestamp |
+| Unit of measurement | Pieces, kilograms, litres, boxes, etc. |
+| Allows fractional quantity | Determines whether fractional quantities are permitted |
+| Storage requirement per unit | Number of storage positions required per unit |
+| Lifecycle status | Active, discontinued, or archived |
 
-### Requirements
+**Product identification**
 
-- Every product must have a unique identifier.
-- Two products may have the same name.
-- Products must be distinguishable using their unique identifiers.
-- Every product must have a defined quantity measurement unit.
-- Purchase and selling prices must be maintained separately.
-- Storage requirements must be defined for each product.
-- Product prices may change over time.
-- Historical transactions must preserve the actual price applicable to that transaction rather than relying on the product's current price.
+- Every product will have a separate generated internal ID.
+- SKU will be unique and case-insensitive.
+- SKU is a business identifier, not the primary key.
+- Changing a SKU must not change the product's internal identity or break its relationships.
 
-### SKU
+**Pricing**
 
-SKU stands for Stock Keeping Unit. It is a business-defined identifier used to identify and track a product.
+- Both purchase price and selling price will be maintained.
+- Zero prices are permitted.
+- Negative prices are prohibited.
+- Monetary values will use appropriate decimal precision rather than floating-point arithmetic.
+- Historical transactions will preserve the actual price applicable at transaction time.
 
-Example:
+**Quantity measurement**
 
-- `KB-MECH-001`
-- `MOUSE-WL-001`
-- `MON-24-001`
+Each product will have a defined unit of measurement.
 
-Whether SKU will directly serve as the database primary key or be a separate unique field will be decided during database schema design.
+Examples:
+- Keyboard: pieces
+- Rice: kilograms
+- Oil: litres
+- Packaged goods: boxes
 
-## 5.2 Warehouse
+Fractional quantities will be supported where appropriate. Products that cannot be divided, such as individual keyboards, must use whole-number quantities.
 
-Represents a physical location where products are stored.
+**Storage requirement**
 
-### Proposed fields
+Each product will have a storage requirement per unit, expressed in standardised storage positions.
+
+For example:
+
+- One keyboard requires 0.02 storage positions.
+- 150 keyboards require 3 storage positions.
+
+Storage requirement must be non-negative.
+
+**Product lifecycle**
+
+Products will have three lifecycle states:
+
+| Status | Behaviour |
+|---|---|
+| Active | Normal operations are permitted, subject to other business rules |
+| Discontinued | New supplier purchases are blocked, but existing saleable stock can still be sold |
+| Archived | Normal stock operations are blocked; historical records and remaining stock balances are retained |
+
+Additional rules:
+
+- Discontinued products can still be transferred between warehouses.
+- Necessary returns, inspections, and stock adjustments must follow their applicable business rules.
+- Archived products cannot participate in normal stock operations.
+- Archiving does not delete stock records or automatically write off remaining inventory.
+- Remaining stock must be explicitly sold, transferred, disposed of, or otherwise accounted for.
+- Exceptional operations on archived products require an authorised reactivation or controlled administrative process.
+
+### 4.2 Warehouse
+
+A warehouse represents a physical location where products are stored.
+
+Proposed fields:
 
 | Field | Description |
 |---|---|
-| Warehouse ID / Code | Unique warehouse identifier |
+| Internal ID | Generated primary key |
+| Warehouse code | Unique business identifier |
 | Name | Warehouse name |
+| Location | Physical location |
 | Maximum capacity | Maximum available storage positions |
-| Created at | Warehouse creation timestamp |
-| Updated at | Last modification timestamp |
+| Status | Active or inactive |
 
-### Requirements
+Business rules:
 
-- Every warehouse must have a unique identifier.
-- Multiple warehouses can store the same product.
-- Warehouse capacity will be measured in standardised storage positions.
-- Warehouse capacity must not be exceeded.
-- Occupied and available storage capacity must be calculated from inventory records.
+- Every warehouse has a separate generated internal ID.
+- Warehouse codes are unique.
+- Changing a warehouse code or location does not change its internal identity.
+- Warehouse capacity is measured in integer storage positions.
+- Capacity cannot be negative.
+- An authorised user can update warehouse capacity.
+- Capacity cannot be reduced below its current occupied capacity.
+- A warehouse cannot be deactivated until all its stock has been cleared.
+- Inactive warehouses cannot participate in normal stock operations.
+- Historical warehouse records remain available.
 
-## 5.3 Inventory
+A relocation of the same warehouse operation can retain its identity. A completely new or replacement warehouse should receive a new internal ID.
 
-Represents the current quantity of a particular product at a particular warehouse.
+### 4.3 Inventory
 
-### Proposed fields
+Inventory represents the quantity of a particular product stored in a particular warehouse under a particular stock condition.
+
+Proposed fields:
 
 | Field | Description |
 |---|---|
-| Inventory ID | Unique inventory record identifier |
-| Product ID | Reference to the product |
-| Warehouse ID | Reference to the warehouse |
-| Quantity | Current available product quantity |
-| Created at | Record creation timestamp |
-| Updated at | Last modification timestamp |
+| Product ID | Reference to Product |
+| Warehouse ID | Reference to Warehouse |
+| Condition | Stock condition |
+| Quantity | Quantity currently available in that condition |
 
-### Requirements
+**Stock conditions**
 
-- Inventory connects products and warehouses.
-- A product can exist in multiple warehouses.
-- A warehouse can store multiple products.
-- Each product-and-warehouse combination should have only one current inventory record.
-- Inventory quantity cannot be negative.
-- Inventory quantity can be zero.
-- Quantity must follow the measurement unit defined for the product.
-- Fractional quantities must be supported where applicable.
-- Total product stock across warehouses can be calculated by combining the relevant inventory records.
+Every condition maintains an independent balance:
 
-Example:
+| Condition | Meaning |
+|---|---|
+| Saleable | Stock available for normal sales |
+| Awaiting inspection | Stock that requires inspection or approval |
+| Damaged | Physically damaged stock |
+| Expired | Expired stock |
 
-| Product | Warehouse | Quantity |
-|---|---|---:|
-| PRD-001 | WH-001 | 50 |
-| PRD-001 | WH-002 | 20 |
-| PRD-002 | WH-001 | 15 |
+These conditions must not overlap.
 
-Total available stock of PRD-001 = 70 pieces.
+For each product and warehouse combination, there can be one balance record per condition.
 
-## 5.4 Inventory Transaction
+The database must enforce uniqueness for the combination:
 
-Represents an individual event that changes inventory.
+`product_id + warehouse_id + condition`
 
-Every completed inventory operation must be recorded.
+**Inventory rules**
 
-### Proposed fields
+- Inventory quantity cannot become negative.
+- Zero-quantity inventory records will be retained rather than deleted.
+- Only saleable stock is available for normal sales.
+- All physical stock conditions contribute to warehouse capacity consumption.
+- Stock condition changes must be recorded as transactions.
+- Customer returns initially enter awaiting-inspection stock.
+- Approved returned stock can move into saleable stock.
+- Rejected returned stock can be moved into an appropriate non-saleable condition.
+
+**Quantity and storage capacity are independent measurements.**
+
+For example, a warehouse might contain 150 keyboards. The inventory quantity is 150 pieces, while the storage consumption is 3 positions.
+
+Storage consumption will be calculated separately for each product in each warehouse:
+
+`Occupied positions = CEIL(quantity × storage requirement per unit)`
+
+Total warehouse occupancy is the sum of these per-product allocations across all stock conditions.
+
+`Available capacity = Maximum capacity − Occupied capacity`
+
+Calculations must use suitable decimal arithmetic to avoid floating-point precision problems.
+
+### 4.4 Inventory Transactions
+
+Every stock-changing operation must be recorded.
+
+A transaction represents an individual change to a product's inventory balance.
+
+Proposed fields:
 
 | Field | Description |
 |---|---|
 | Transaction ID | Unique transaction identifier |
-| Product ID | Product affected |
-| Warehouse ID | Warehouse affected |
-| Quantity change | Positive or negative stock movement |
-| Transaction type | Purchase, sale, adjustment, transfer, etc. |
-| Created by | User who performed the transaction |
-| Reason | Explanation for the inventory change |
-| Timestamp | Time at which the transaction occurred |
-| Transfer reference | Links the two records of a warehouse transfer, when applicable |
-| Transaction price | Actual applicable purchase or selling price, when relevant |
+| Product ID | Product involved |
+| Warehouse ID | Warehouse involved |
+| Condition | Stock condition affected |
+| Quantity change | Signed quantity change |
+| Transaction type | Type of operation |
+| Created by | User responsible for the operation |
+| Reason | Reason for the operation |
+| Timestamp | Time of the operation |
+| Transfer reference | Optional reference connecting warehouse transfer records |
+| Transaction price | Actual transaction-time price, where applicable |
 
-### Requirements
+**Signed quantities**
 
-- Every stock-changing operation must create a transaction record.
-- Every transaction must identify the responsible user.
-- A reason must be provided for relevant stock changes.
-- Transaction timestamps must be recorded.
-- Completed transaction records must not be edited or deleted.
-- Mistakes must be corrected using new corrective transactions rather than modifying historical records.
-- Transaction history must allow the business to investigate stock discrepancies and suspicious activities.
-- Warehouse transfers must create two linked transaction records.
+- Positive quantity increases a stock balance.
+- Negative quantity decreases a stock balance.
 
----
+**Initial transaction types**
 
-# 6. Inventory Quantity and Measurement Units
+- Opening stock
+- Purchase / supplier receipt
+- Sale / dispatch
+- Customer return
+- Warehouse transfer out
+- Warehouse transfer in
+- Stock adjustment
+- Damaged stock movement
+- Expired stock movement
+- Promotional stock issue
 
-Products can have different measurement units depending on their nature.
+Transaction types must be associated with valid stock conditions and business rules.
 
-Examples:
+**Transaction rules**
 
-| Product | Measurement unit | Example quantity |
-|---|---|---:|
-| Mechanical Keyboard | Pieces | 250 |
-| Steel Rod | Kilograms | 500.5 |
-| Cooking Oil | Litres | 120.75 |
-| Packaging Material | Boxes | 80 |
-
-### Requirements
-
-- Every product must have a defined measurement unit.
-- Inventory quantities must use the product's defined unit.
-- Fractional quantities must be supported where applicable.
-- Whole-number quantities must be enforced for indivisible products.
-- Stock transactions must use the same measurement unit as the product.
-- Appropriate numeric database types must be used to avoid precision errors.
-
-Inventory quantity and warehouse storage consumption are two different measurements and must never be confused.
-
----
-
-# 7. Warehouse Storage and Capacity Management
-
-One of the important features of this system is the ability to track both the actual inventory quantity and the warehouse space occupied by that inventory.
-
-A business needs to know:
-
-1. How many products it owns.
-2. How much storage capacity those products consume.
-3. How much storage capacity remains available.
-
-These are separate measurements.
-
-## 7.1 Storage requirement per product
-
-Every product will have a predefined storage requirement representing the fraction of a standardised storage position consumed by one unit of that product.
-
-Examples:
-
-| Product | Storage requirement per unit |
-|---|---:|
-| Mechanical Keyboard | 0.02 positions |
-| Monitor | 0.10 positions |
-| Large Equipment | 1.00 position |
-
-For the initial version, storage requirements will be fixed per product.
-
-## 7.2 Ceiling-based storage calculation
-
-Storage positions must always be whole numbers.
-
-A fractional storage position cannot be shared between different product types because products will be organised separately to make identification, storage, and retrieval easier.
-
-Therefore, the system will use the mathematical ceiling function to calculate required storage positions.
-
-**Formula:**
-
-Positions Required = CEILING(Inventory Quantity × Storage Requirement per Unit)
-
-The result is always rounded upwards to the next integer whenever a fractional result exists.
-
-### Example
-
-Suppose one mechanical keyboard consumes 0.02 storage positions.
-
-| Quantity | Raw calculation | Positions required |
-|---:|---:|---:|
-| 50 | 1.00 | 1 |
-| 60 | 1.20 | 2 |
-| 70 | 1.40 | 2 |
-| 75 | 1.50 | 2 |
-| 100 | 2.00 | 2 |
-| 125 | 2.50 | 3 |
-| 150 | 3.00 | 3 |
-
-### Important storage rules
-
-- Storage requirements are defined per product unit.
-- Storage consumption is calculated separately for each product at each warehouse.
-- Each product type receives its own storage allocation.
-- Different product types cannot share a partially occupied storage position.
-- Storage positions must always be non-negative integers.
-- Storage calculations must use decimal arithmetic to avoid floating-point precision errors.
-- Storage occupancy must be recalculated when inventory quantity changes.
-
-## 7.3 Warehouse capacity calculation
-
-Warehouse capacity is measured in standardised storage positions.
-
-Example:
-
-| Field | Value |
-|---|---:|
-| Warehouse code | WH-001 |
-| Maximum capacity | 100 positions |
-| Occupied capacity | 27 positions |
-| Available capacity | 73 positions |
-
-**Occupied capacity:**
-
-Occupied Capacity = Sum of the Required Positions for Each Product in the Warehouse.
-
-**Available capacity:**
-
-Available Capacity = Maximum Capacity − Occupied Capacity.
-
-### Important requirements
-
-- Every warehouse must have a maximum storage capacity.
-- Occupied capacity must be calculated from inventory records.
-- Available capacity must never become negative.
-- Stock additions and transfers must respect destination warehouse capacity.
-- Storage capacity must be recalculated when inventory changes.
-
-For the initial version, occupied capacity will be calculated rather than independently maintained as an ordinary inventory value. This reduces the risk of inconsistencies between stock quantities and storage utilisation.
-
----
-
-# 8. Inventory Management Business Rules
-
-The following rules define the expected behaviour of the system.
-
-## 8.1 Product identification
-
-- Product identifiers must be unique.
-- Product names do not need to be unique.
-- Products must be identifiable independently of their warehouse location.
-
-## 8.2 Stock management
-
-- Inventory quantities must never become negative.
-- Stock additions increase inventory quantity.
-- Stock removals decrease inventory quantity.
-- The system must reject operations that would result in insufficient stock.
-- Inventory changes must be recorded in transaction history.
-- Inventory quantities must follow the product's defined measurement unit.
-
-## 8.3 Warehouse management
-
-- Every warehouse must have a unique code.
-- Multiple warehouses may store the same product.
-- Warehouse capacity must be respected.
-- Different product types must receive separate storage allocations.
-
-## 8.4 Warehouse transfers
-
-A warehouse transfer will generate two linked inventory transaction records:
-
-1. A negative stock movement at the source warehouse.
-2. A positive stock movement at the destination warehouse.
-
-Both records must share a transfer reference.
-
-Example: transferring 10 keyboards from WH-001 to WH-002.
-
-| Warehouse | Quantity change |
-|---|---:|
-| WH-001 | -10 |
-| WH-002 | +10 |
-
-### Critical rules
-
-- Both inventory changes must succeed together or fail together.
-- The system must never remove stock from the source without successfully recording the corresponding addition at the destination.
-- The transfer must be rejected if the source warehouse has insufficient stock.
-- The transfer must be rejected if the destination warehouse does not have sufficient storage capacity.
-- Partial transfers will not happen automatically in the initial version.
-
-## 8.5 Transaction integrity
-
+- Every employee-performed stock operation must record the responsible user.
+- System-generated operations must use a designated system actor.
+- Relevant transactions must include a reason.
 - Completed transactions are immutable.
-- Every transaction must identify its creator.
-- Relevant transactions must contain a reason.
-- Stock changes and their transaction records must be handled consistently.
-- Database transactions will be used to prevent incomplete operations.
+- Incorrect transactions must be corrected through new compensating or corrective transactions.
+- Historical transaction prices must be preserved even when current product prices change.
+- Customer returns should reference the original sale whenever possible.
 
----
+### 4.5 Warehouse Transfers
 
-# 9. Core Inventory Operations
+A warehouse transfer moves stock from one warehouse to another.
 
-The initial inventory engine will support five primary stock-changing operations.
+A transfer will be represented by two linked inventory transaction records:
 
-| Operation | Description | Stock effect |
-|---|---|---|
-| Opening stock | Enter initial inventory into the system | Increase |
-| Purchase / Receiving | Record physically received stock | Increase |
-| Sale / Dispatch | Record stock leaving the warehouse | Decrease |
-| Warehouse transfer | Move stock between warehouses | Decrease at source, increase at destination |
-| Stock adjustment | Correct stock after physical counting, damage, or discrepancies | Increase or decrease |
+1. Source warehouse: negative quantity.
+2. Destination warehouse: positive quantity.
 
-The initial version will focus on inventory operations rather than building a complete purchase order or sales order management platform.
+Both records will share a transfer reference ID while retaining separate transaction IDs.
 
----
+**Transfer rules**
 
-# 10. Planned Application Architecture
+- Both sides of a transfer must succeed or fail together.
+- Transfers will be atomic and immediately completed in V1.
+- A transfer cannot move more stock than is available in the source condition.
+- If an employee wants to transfer less than the available or requested quantity, they must explicitly submit the lower quantity.
+- The system must never silently reduce the requested quantity.
+- Destination warehouse capacity must be validated.
+- Transfers must record the source, destination, product, quantity, creator, reason, and timestamp.
+- Warehouse transfers are not sales or purchases and are not blocked by product incoming/outgoing restrictions.
 
-The initial architecture will follow a layered backend structure.
+A pending dispatch-and-receipt workflow may be introduced in a later version.
+
+### 4.6 Users, Roles, and Permissions
+
+Users represent employees or administrators who interact with the system.
+
+**User fields**
+
+| Field | Description |
+|---|---|
+| User ID | Unique identifier |
+| Name | User's name |
+| Email | Unique login email |
+| Password hash | Securely hashed password |
+| Status | Active or inactive |
+
+**Initial roles**
+
+- Admin
+- Manager
+- Employee
+
+The system will use role-based access control (RBAC).
+
+Roles will have configurable permissions, allowing the business to define which operations each role can perform.
+
+Initial responsibilities:
+
+| Role | General responsibility |
+|---|---|
+| Admin | Manage users, roles, permissions, and system configuration |
+| Manager | Manage inventory and operational activities |
+| Employee | Perform authorised stock operations |
+
+Exact permission assignments will be defined during the authentication and authorisation implementation.
+
+**User rules**
+
+- Passwords must never be stored in plaintext.
+- Authentication will use email and password.
+- Token-based authentication will protect API endpoints.
+- Users can be deactivated instead of deleted.
+- Historical transactions must retain the identity of the user who performed them.
+- Every employee-performed stock operation must reference its creator.
+
+## 5. Important Business Rules
+
+The following rules apply across the system:
+
+1. Product and warehouse internal IDs remain stable even if their business codes change.
+2. Product SKUs and warehouse codes must be unique.
+3. Product and warehouse records must not be physically deleted when historical transactions reference them.
+4. Inventory quantities cannot become negative.
+5. Inventory balances are maintained independently for each stock condition.
+6. All physical stock conditions contribute to warehouse capacity.
+7. Warehouse capacity cannot be exceeded.
+8. A warehouse cannot be deactivated while stock remains.
+9. A product can be discontinued while existing saleable stock remains available for sale.
+10. Archived products cannot participate in normal stock operations.
+11. Completed inventory transactions are immutable.
+12. Warehouse transfers must be atomic.
+13. Every stock-changing operation must be auditable.
+14. Application validation and database constraints must both protect data integrity.
+15. Concurrent stock operations must not produce inconsistent inventory balances.
+
+## 6. API Architecture
+
+The application will expose REST APIs through FastAPI.
+
+Conceptually:
+
+`Client → FastAPI → Business Logic → PostgreSQL`
+
+Responsibilities:
+
+- **API layer:** Receives requests, validates request structure, and returns responses.
+- **Business logic layer:** Enforces inventory rules, permissions, and operational constraints.
+- **Database layer:** Stores data and enforces relational integrity and database constraints.
+
+The business logic must validate an operation before committing changes to the database.
+
+For operations involving multiple related database changes, database transactions will ensure that either all changes succeed or none are committed.
+
+## 7. Development Roadmap
+
+### Phase 0 — Requirements and Planning
+
+- [x] Define the project objective.
+- [x] Identify core entities.
+- [x] Define product requirements.
+- [x] Define warehouse requirements.
+- [x] Define inventory and stock conditions.
+- [x] Define inventory transaction rules.
+- [x] Define warehouse transfer behaviour.
+- [x] Define product lifecycle.
+- [x] Define initial user and permission requirements.
+- [x] Set up the local development environment.
+- [ ] Finalise ER diagram and relational database schema.
+
+### Phase 1 — Core Backend
+
+- Create the FastAPI application structure.
+- Design and implement database models.
+- Implement database connectivity.
+- Implement product APIs.
+- Implement warehouse APIs.
+- Implement inventory APIs.
+- Implement stock transaction APIs.
+- Implement warehouse transfers.
+- Add request validation and error handling.
+
+### Phase 2 — Database Reliability and Security
+
+- Implement authentication.
+- Implement role-based access control.
+- Add database migrations using Alembic.
+- Implement reliable database transactions.
+- Add concurrency protection for stock updates.
+- Add pagination, filtering, and sorting.
+- Implement automated tests using Pytest.
+- Validate all important business constraints.
+
+### Phase 3 — Advanced Backend Engineering
+
+- Introduce Redis where caching provides measurable value.
+- Implement rate limiting.
+- Improve concurrent inventory update handling.
+- Add detailed audit logging.
+- Containerise the application using Docker.
+- Deploy the application.
+- Introduce structured logging and monitoring.
+- Measure and improve performance.
+
+### Future Possibilities
+
+- Multi-product warehouse transfers.
+- Pending transfer dispatch and receipt workflows.
+- Advanced reporting and analytics.
+- Supplier and customer management.
+- Purchase and sales order management.
+- Notifications and automated stock alerts.
+- Multi-company support.
+- Frontend application.
+
+These are future possibilities, not commitments for V1.
+
+## 8. Testing Strategy
+
+Testing will focus on both normal operations and business-rule violations.
+
+Important cases include:
+
+- Duplicate SKU prevention, including different letter casing.
+- Duplicate warehouse code prevention.
+- Negative price and quantity rejection.
+- Fractional quantity validation.
+- Stock condition transitions.
+- Insufficient stock rejection.
+- Warehouse capacity validation.
+- Capacity reduction below occupied capacity.
+- Product discontinuation and archival restrictions.
+- Warehouse deactivation restrictions.
+- Atomic warehouse transfers.
+- Concurrent stock updates.
+- User permissions and authentication.
+- Historical transaction integrity.
+
+## 9. Project Structure
+
+The application structure will evolve as development progresses.
+
+An initial structure may look like:
 
 ```text
-              Frontend Application
-                      |
-                      | HTTP Requests
-                      v
-                 FastAPI Backend
-                      |
-             API / Request Validation
-                      |
-                      v
-              Business Logic Layer
-                      |
-                      v
-               Database Layer
-                      |
-                      v
-                 PostgreSQL
+inventory-management-backend/
+│
+├── app/
+│   ├── api/
+│   ├── core/
+│   ├── models/
+│   ├── schemas/
+│   ├── services/
+│   └── main.py
+│
+├── tests/
+│
+├── docs/
+│   ├── architecture/
+│   ├── requirements/
+│   └── development-diary/
+│
+├── alembic/
+├── .env.example
+├── .gitignore
+├── README.md
+└── requirements.txt
 ```
 
-### Responsibilities
+The exact structure will be finalised as implementation begins.
 
-**Frontend**
+## 10. Current Project Status
 
-- Provides the user interface.
-- Sends requests to backend APIs.
-- Displays information and operation results.
+**Requirements phase completed — ready for database design.**
 
-**FastAPI backend**
+The business requirements and major design decisions for the initial version have been established.
 
-- Receives HTTP requests.
-- Validates incoming data.
-- Applies business rules.
-- Handles authentication and permissions when implemented.
-- Coordinates database operations.
-- Returns appropriate HTTP responses.
+The next development milestone is to:
 
-**PostgreSQL**
+1. Create the Entity Relationship Diagram (ERD).
+2. Identify primary keys and foreign keys.
+3. Define table relationships and constraints.
+4. Finalise the database schema.
+5. Implement the initial PostgreSQL models and migrations.
 
-- Stores products, warehouses, inventory, users, and transaction records.
-- Enforces database constraints.
-- Maintains relationships between entities.
-- Provides reliable data persistence.
-
-The frontend will communicate with the backend through APIs. It will not directly access the PostgreSQL database.
+The database design will be reviewed before beginning the core API implementation.
 
 ---
 
-# 11. Development Roadmap
-
-Development will happen incrementally. Each phase will build on the previous one.
-
-## Phase 0 — Requirements and Initial Setup
-
-- [x] Create GitHub repository.
-- [x] Initialise local Git repository.
-- [x] Connect local repository to GitHub.
-- [x] Set up Python virtual environment.
-- [x] Install and verify PostgreSQL.
-- [x] Identify core entities.
-- [x] Establish initial inventory business rules.
-- [x] Define product pricing requirements.
-- [x] Define warehouse capacity requirements.
-- [x] Define inventory transaction requirements.
-- [x] Define quantity measurement requirements.
-- [x] Define ceiling-based storage calculation.
-- [x] Document initial requirements.
-- [ ] Design database schema.
-- [ ] Review entity relationships and database constraints.
-
-## Phase 1 — Basic Backend Functionality
-
-Planned features:
-
-- Product creation, retrieval, updating, and deletion where appropriate.
-- Warehouse creation and management.
-- Inventory record management.
-- Stock addition and removal.
-- Inventory transaction recording.
-- Warehouse transfer functionality.
-- Storage capacity calculation.
-- Basic REST APIs.
-- Input validation and business-rule enforcement.
-
-## Phase 2 — Database Integration and Reliability
-
-Planned features:
-
-- PostgreSQL integration.
-- SQLAlchemy models and database interaction.
-- Alembic database migrations.
-- User registration and authentication.
-- Role-based permissions.
-- Database transactions for stock operations.
-- Prevention of invalid inventory updates.
-- Pagination and filtering.
-- Automated tests.
-
-## Phase 3 — Advanced Backend Engineering
-
-Planned features:
-
-- Redis caching.
-- API rate limiting.
-- Safe concurrent inventory updates.
-- Improved warehouse transfer handling.
-- Audit logging.
-- Docker containerisation.
-- Deployment.
-- Monitoring and error logging.
-- Performance improvements.
-
-## Future Possibilities
-
-These features may be considered after the core inventory system becomes stable:
-
-- Purchase order management.
-- Sales order management.
-- Supplier management.
-- Customer management.
-- Returns and damaged goods workflows.
-- Low-stock alerts.
-- Advanced warehouse capacity optimisation.
-- Warehouse zones and individual storage position identification.
-- Inventory reports and analytics.
-- Frontend application.
-- Multi-business support.
-
-These are potential extensions, not confirmed initial-version requirements.
-
----
-
-# 12. Important Engineering Considerations
-
-The following areas will require particular attention during implementation.
-
-### Database integrity
-
-- Appropriate primary and foreign keys.
-- Unique constraints.
-- Product and warehouse relationships.
-- Non-negative inventory quantities.
-- Valid storage capacity calculations.
-- Immutable transaction history.
-
-### Concurrent inventory operations
-
-Two employees might attempt to sell or transfer the same stock simultaneously.
-
-The system must prevent both operations from independently using the same available quantity.
-
-This will require appropriate database transaction and concurrency-control mechanisms.
-
-### Atomic warehouse transfers
-
-Both sides of a warehouse transfer must be committed together or rolled back together.
-
-### Price history
-
-Product prices may change. Historical purchase and sale records must retain their actual transaction prices.
-
-### Storage calculation accuracy
-
-Storage calculations must use appropriate decimal arithmetic and ceiling rounding. The system must not allow different product types to consume the same storage position.
-
-### Security and permissions
-
-Only authorised users should be able to perform inventory operations. Every stock-changing operation must be attributable to the responsible user.
-
----
-
-# 13. Remaining Design Considerations
-
-The core requirements have been established, but some implementation details still need to be finalised.
-
-1. **Product lifecycle:** Should products be permanently deleted or marked inactive when no longer used?
-2. **Transaction categories:** Finalise the supported transaction types and their required fields.
-3. **User permissions:** Define employee, warehouse manager, and administrator responsibilities.
-4. **Opening inventory:** Define how initial stock is entered into the system.
-5. **Transaction pricing:** Define how actual purchase and selling prices are captured for individual transactions.
-6. **Storage requirement changes:** Define how existing inventory is handled when a product's storage requirement changes.
-7. **Transfer lifecycle:** Decide whether dispatch and physical receipt need separate statuses in a future version.
-8. **Storage allocation:** Decide whether warehouse zones and individual position IDs are needed in a later version.
-
-These details will be resolved as the relevant features are designed.
-
----
-
-# 14. Current Project Status
-
-**Current stage:** Requirements finalised; database design is the next milestone.
-
-The repository and development environment have been established. The core business requirements, domain entities, inventory rules, quantity measurements, and storage-capacity calculation have been documented.
-
-Application implementation has not yet started.
-
-### Immediate next steps
-
-1. Design the PostgreSQL database schema.
-2. Define primary keys, foreign keys, constraints, and relationships.
-3. Finalise the remaining domain details relevant to the first implementation.
-4. Create the initial backend project structure.
-5. Begin implementing the first feature incrementally.
-
----
-
-# 15. Project Philosophy
-
-This project is intended to be developed as a practical backend engineering project rather than simply an application assembled from tutorials.
-
-The focus is on understanding the engineering decisions behind the implementation, including:
-
-- Database design.
-- API design.
-- Business logic.
-- Data integrity.
-- Authentication and authorisation.
-- Transactions and concurrency.
-- Testing.
-- Performance and scalability.
-- Deployment and monitoring.
-
-Features will be implemented incrementally, with each stage designed, developed, tested, reviewed, and documented before moving forward.
-
-The objective is to build a reliable, maintainable backend while developing practical software engineering skills.
-
----
-
-**Repository:** https://github.com/Pm1410/inventory-management-backend
-
-**Initial technology stack:** Python · FastAPI · PostgreSQL
-
-**Development approach:** Project-first, incremental implementation, testing, code review, and documentation.
+**Project:** Inventory Management Backend  
+**Repository:** [Pm1410/inventory-management-backend](https://github.com/Pm1410/inventory-management-backend)  
+**Language:** Python  
+**Framework:** FastAPI  
+**Database:** PostgreSQL
