@@ -33,6 +33,9 @@ CREATE TABLE inventory_transactions (
     transaction_at TIMESTAMPTZ NOT NULL
         DEFAULT CURRENT_TIMESTAMP,
 
+    recorded_at TIMESTAMPTZ NOT NULL
+        DEFAULT clock_timestamp(),
+
     CONSTRAINT chk_transfer_reference
         CHECK (
             (transfer_line_id IS NULL AND transfer_leg IS NULL)

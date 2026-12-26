@@ -1,18 +1,18 @@
 # Inventory Management Backend --- V1 Database Design
 
-**Status:** Consolidated design draft\
+**Status:** Implemented and structurally verified in PostgreSQL 16\
 **Version:** V1\
-**Last updated:** 24 December 2026\
+**Last updated:** 25 December 2026\
 **Purpose:** A durable reference for the V1 database schema, entity
 relationships, constraints, and business rules.
 
-> **Important status note:** This document consolidates the decisions
-> made during requirements and schema design. The table structure is
-> drafted, but the schema must still pass the validation phase before it
-> is treated as final or applied to the production database. In
-> particular, cross-table business rules, concurrency controls, and some
-> audit requirements are enforced by application services rather than
-> ordinary SQL constraints.
+> **Implementation status:** The V1 schema has been created in the PostgreSQL 16
+> `inventory_management` database and the structural verification queries passed.
+> The installed schema contains 14 tables, 19 foreign keys, and the expected
+> immutable-history triggers on `inventory_transactions` and
+> `inventory_transaction_overrides`. This confirms schema creation and the
+> inspected database objects; service-level business rules, concurrency behaviour,
+> and end-to-end transaction workflows still require application tests.
 
 ------------------------------------------------------------------------
 
@@ -49,7 +49,7 @@ Core principles:
 
 ## 2. Table inventory
 
-The current V1 design contains 13 tables.
+The current V1 design contains 14 tables.
 
   ---------------------------------------------------------------------------------
                             \# Table                        Responsibility
@@ -130,6 +130,8 @@ erDiagram
     USERS ||--o{ PRODUCT_PRICE_HISTORY : changes
 
     USERS ||--o{ INVENTORY_TRANSACTIONS : exception_authoriser
+    INVENTORY_TRANSACTIONS ||--o| INVENTORY_TRANSACTION_OVERRIDES : has_override_audit
+    USERS ||--o{ INVENTORY_TRANSACTION_OVERRIDES : authorises
 ```
 
 **Relationship notes:**
@@ -152,6 +154,9 @@ erDiagram
     correction.
 -   Price-history rows identify the product and the user who changed the
     price.
+-   Each inventory transaction can have zero or one override-audit row.
+    An audit row records a price override, a transaction-time override,
+    or both, and identifies the authorising user.
 
 ## 4. Table specifications
 
@@ -588,13 +593,13 @@ purchase price; for `sale_dispatch` it means selling price. Other
 operation types use `NULL`. - Purchase and sale price requirements are
 cross-table/business rules and must be checked in the service. -
 Transaction prices use `NUMERIC(14,4)`; current product prices use
-`NUMERIC(14,2)`. - `transaction_at` is the business-effective time of
-the individual movement. PostgreSQL supplies a default; a privileged,
-audited workflow may supply a custom timestamp. - PostgreSQL
-`CURRENT_TIMESTAMP` is fixed at the start of the current database
-transaction. This is acceptable for the current design. If exact
-wall-clock insertion time is required later, consider
-`clock_timestamp()` or a separate `recorded_at` field. -
+`NUMERIC(14,2)`. - `transaction_at` is the business-effective time of the individual
+movement. PostgreSQL supplies `CURRENT_TIMESTAMP` by default; this is
+the start time of the current database transaction. A privileged,
+audited workflow may supply a custom timestamp. - `recorded_at` is the
+database-recorded time and defaults to `clock_timestamp()`, which reads
+the actual wall-clock time when the default is evaluated. It is separate
+from the business-effective `transaction_at`. -
 `original_transaction_id` supports returns and corrections. If the
 original cannot be identified, require an authorised exception and
 reason. - Corrections create new operations and transactions; historical
@@ -605,7 +610,50 @@ for one transfer line. PostgreSQL permits multiple NULL values in this
 ordinary unique constraint. - The application must guarantee that each
 transfer line produces exactly two matching transactions.
 
-### 4.12 `warehouse_transfer_lines`
+### 4.12 `inventory_transaction_overrides`
+
+**Purpose:** Stores an immutable audit record when a transaction's unit price,
+business-effective timestamp, or both are explicitly overridden during creation.
+
+| Column | Type | Rules / meaning |
+|---|---|---|
+| `id` | `UUID` | Primary key; generated |
+| `transaction_id` | `UUID` | Required; unique FK to `inventory_transactions.id` |
+| `original_unit_price` | `NUMERIC(14,4)` | Original default price; paired with overridden price |
+| `overridden_unit_price` | `NUMERIC(14,4)` | Actual overridden price; non-negative |
+| `price_override_reason` | `TEXT` | Required and non-blank when price is overridden |
+| `original_transaction_at` | `TIMESTAMPTZ` | Original business-effective timestamp |
+| `overridden_transaction_at` | `TIMESTAMPTZ` | Actual overridden business-effective timestamp |
+| `timestamp_override_reason` | `TEXT` | Required and non-blank when timestamp is overridden |
+| `authorized_by` | `UUID` | Required; FK to `users.id` |
+| `created_at` | `TIMESTAMPTZ` | Required; defaults to `clock_timestamp()` |
+
+**Constraints and implementation:**
+
+- `UNIQUE(transaction_id)` enforces at most one override-audit row per
+  transaction. A transaction with no overrides has no row.
+- The price fields must be either both NULL or both present. When present,
+  both values must be non-negative and different, and the reason must be
+  non-blank.
+- The timestamp fields must be either both NULL or both present. When
+  present, the values must differ and the reason must be non-blank.
+- At least one override pair must be present; empty audit rows are rejected.
+- `authorized_by` identifies the user who authorised/performed the override.
+  The V1 policy is Manager or Admin for price overrides and Admin only for
+  timestamp overrides. If both are overridden, Admin authorisation is required.
+- The application obtains the original default price from the product and
+  stores the actual selected price in `inventory_transactions.unit_price`.
+  The audit row stores both values.
+- For timestamp overrides, the service must capture the original default
+  business timestamp accurately and persist the same value in the transaction
+  and audit row. `recorded_at` remains independently database-generated.
+- The transaction and its override-audit row must be inserted in the same
+  database transaction. If either insert fails, both must roll back.
+- An override is supplied only when creating a transaction. Historical
+  transactions and their override records are not edited later; corrections
+  are new business records.
+
+### 4.13 `warehouse_transfer_lines`
 
 **Purpose:** Explicitly represents one product/condition quantity moving
 from one inventory balance to another.
@@ -632,7 +680,7 @@ products/conditions, warehouse activity, quantity equality, and both
 legs. - Lock affected rows/warehouses in a deterministic order to reduce
 deadlocks and prevent concurrent overdraw/over-capacity.
 
-### 4.13 `product_price_history`
+### 4.14 `product_price_history`
 
 **Purpose:** Records every change to a product's purchase or selling
 price.
@@ -949,62 +997,69 @@ receipts - Sales and dispatches - Transfers - Returns - Adjustments -
 Condition changes - Product storage requirement changes - Warehouse
 capacity changes
 
-## 12. Schema validation items before migration
+## 12. Database implementation and validation status
 
-The following items must be checked during the validation phase. They
-are not reasons to reopen already-settled requirements; they are
-implementation checks.
+The schema was installed in PostgreSQL 16 on port `5434` in the
+`inventory_management` database using the `inventory_app` role. The
+schema-upgrade migration added `recorded_at`, created
+`inventory_transaction_overrides`, and installed immutable-history triggers.
 
-1.  **System account:** The `users.is_system` column was added to make
-    the designated system account explicit. Ensure only trusted
-    setup/admin code can create or change it.
-2.  **Timestamp semantics:** `CURRENT_TIMESTAMP` is transaction-start
-    time in PostgreSQL. Decide whether this is sufficient for
-    `transaction_at`; current design accepts it.
-3.  **Backdating audit:** If privileged users can provide a custom
-    `transaction_at`, consider adding `recorded_at` to distinguish
-    business-effective time from database-recorded time, and log who
-    authorised the backdating. This can be added if the audit
-    requirement warrants it.
-4.  **Transfer circular dependency:** Create `warehouse_transfer_lines`
-    before `inventory_transactions`, then add the
-    `inventory_transactions.transfer_line_id` foreign key with
-    `ALTER TABLE`.
-5.  **Transfer completeness:** Ordinary CHECK and UNIQUE constraints
-    cannot guarantee exactly two matching transaction legs with
-    equal/opposite quantities. Enforce in the service within the atomic
-    transaction; consider a deferred constraint trigger later if
-    required.
-6.  **Operation completeness:** The database design says an operation
-    must have at least one transaction, but a simple foreign key cannot
-    enforce that parent-to-child existence rule. Enforce it before
-    commit in the service or with a carefully designed deferred trigger.
-7.  **Ledger immutability:** Application conventions alone are not a
-    strong security boundary. Consider database roles/privileges or
-    triggers that deny UPDATE/DELETE on immutable history tables.
-8.  **Opening stock:** Define a controlled opening-stock
-    import/initialisation workflow so the initial balance is represented
-    in the ledger.
-9.  **Correction model:** Validate how a correction operation links to
-    the original transaction and how reversing and replacement movements
-    are represented without double-counting.
-10. **Return tracking:** If partial returns are supported, ensure the
-    service safely calculates remaining returnable quantity under
-    concurrent return requests.
-11. **Price history:** Ensure product price updates and corresponding
-    history inserts are atomic.
-12. **Updated timestamps:** Add a consistent mechanism for `updated_at`
-    on mutable tables; PostgreSQL defaults do not automatically change
-    values on UPDATE.
-13. **Permission catalogue:** Seed and test the initial permission set
-    and role assignments. Do not rely on role names in endpoint
-    authorisation.
-14. **Numeric bounds:** Confirm maximum quantities, prices, and storage
-    requirements fit the selected `NUMERIC` precision for expected
-    business scale.
-15. **Condition transition matrix:** Treat the documented matrix as the
-    current proposed policy and encode it centrally in the inventory
-    service.
+### 12.1 Structural verification completed
+
+The verification queries returned the expected results:
+
+| Verification | Expected | Result |
+|---|---:|---|
+| Tables in `public` | 14 | Passed |
+| Foreign keys | 19 | Passed |
+| Immutable trigger event entries | 4 | Passed |
+| `inventory_transactions.recorded_at` | `TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()` | Passed |
+| `inventory_transactions.transaction_at` | `TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP` | Passed |
+
+The four trigger event entries are the `BEFORE UPDATE` and `BEFORE DELETE`
+triggers on each of `inventory_transactions` and
+`inventory_transaction_overrides`.
+
+The foreign-key verification includes both new override-table references:
+`transaction_id -> inventory_transactions.id` and
+`authorized_by -> users.id`.
+
+These checks establish that the expected database objects exist and are
+configured as inspected. They do not prove all application-level rules,
+trigger behaviour under every privilege level, or concurrency correctness.
+
+### 12.2 Remaining application-level validation
+
+1. **Transfer completeness:** Verify that each transfer line produces exactly
+   two matching transaction legs with equal and opposite quantities.
+2. **Operation completeness:** Ensure every committed operation has at least
+   one transaction.
+3. **Override authorisation:** Enforce Manager/Admin price override and
+   Admin-only timestamp override permissions.
+4. **Override audit atomicity:** Insert the transaction and its override row
+   in one database transaction; verify rollback if either write fails.
+5. **Timestamp pairing:** Ensure the original timestamp written to the audit
+   row exactly matches the original business timestamp used for the
+   transaction.
+6. **Ledger immutability:** Test that ordinary application-role UPDATE and
+   DELETE attempts on transactions and override rows are rejected. A
+   sufficiently privileged database owner can still alter triggers or
+   privileges, so operational database access must be restricted.
+7. **Opening stock:** Implement a controlled opening-stock workflow so
+   initial balances are represented in the ledger.
+8. **Correction model:** Test reversing and replacement movements without
+   double-counting.
+9. **Return tracking:** Safely calculate remaining returnable quantity under
+   concurrent return requests.
+10. **Price history:** Keep product price updates and history inserts atomic.
+11. **Updated timestamps:** Add a consistent mechanism for `updated_at` on
+    mutable tables; defaults do not automatically change values on UPDATE.
+12. **Permission catalogue:** Seed and test the initial permissions and role
+    assignments.
+13. **Concurrency:** Test stock, capacity, transfer, and product-storage
+    changes under concurrent requests.
+14. **Reconciliation:** Test that current inventory balances reconcile with
+    the ledger effects.
 
 ## 13. Recommended table creation order
 
@@ -1024,11 +1079,12 @@ create the tables in this order:
 11. `warehouse_transfer_lines`
 12. `inventory_transactions`
 13. `product_price_history`
+14. `inventory_transaction_overrides`
 
-The transfer-line foreign key from `inventory_transactions` can be
-declared directly because `warehouse_transfer_lines` is created first.
-If the migration is written in a different order, add that foreign key
-after both tables exist.
+Create `inventory_transaction_overrides` after `inventory_transactions`,
+because it references the transaction table. The transfer-line foreign
+key can be declared directly because `warehouse_transfer_lines` is
+created before `inventory_transactions`.
 
 ## 14. V1 design summary
 
@@ -1039,11 +1095,16 @@ The database separates three concepts that must not be confused:
     actor, reason, operation type, and operation timestamp.
 -   **`inventory_transactions`** --- each individual stock movement,
     with its own inventory reference, signed quantity, applicable unit
-    price, and transaction timestamp.
+    price, business-effective timestamp, and database-recorded timestamp.
+-   **`inventory_transaction_overrides`** --- immutable audit details
+    for authorised price and/or business-effective timestamp overrides.
 
 This separation is central to reliable stock tracking, auditability,
 transfers, corrections, and future reconciliation.
 
-**Next engineering phase:** Validate this design as one connected
-schema, prepare the complete PostgreSQL DDL/Alembic migration, and test
-constraints and transaction behaviour before building the API layer.
+**Next engineering phase:** Commit the verified V1 schema and design
+documentation, then begin the backend implementation: application
+configuration, database connectivity, SQLAlchemy models, Alembic
+migration management, and the first FastAPI health endpoint. Business
+rules and concurrency guarantees will be validated incrementally through
+service and integration tests.
